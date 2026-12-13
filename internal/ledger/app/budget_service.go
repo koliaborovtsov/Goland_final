@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"time"
 
 	"finapp/internal/ledger/domain"
 )
@@ -13,17 +16,54 @@ type BudgetRepo interface {
 	SumLimitsInRange(ctx context.Context, userID, fromPeriod, toPeriod string) (map[string]float64, error)
 }
 
-type BudgetService struct{ repo BudgetRepo }
+const budgetListCacheTTL = 20 * time.Second
 
-func NewBudgetService(r BudgetRepo) *BudgetService { return &BudgetService{repo: r} }
+type BudgetService struct {
+	repo  BudgetRepo
+	cache Cache
+}
+
+func NewBudgetService(r BudgetRepo, c Cache) *BudgetService {
+	return &BudgetService{repo: r, cache: c}
+}
 
 func (s *BudgetService) Upsert(ctx context.Context, b domain.Budget) (domain.Budget, error) {
 	if err := b.Validate(); err != nil {
 		return domain.Budget{}, err
 	}
-	return s.repo.Upsert(ctx, b)
+	budget, err := s.repo.Upsert(ctx, b)
+	if err != nil {
+		return domain.Budget{}, err
+	}
+	if err := s.cache.Delete(ctx, budgetListCacheKey(b.UserID)); err != nil {
+		return domain.Budget{}, fmt.Errorf("invalidate budget list cache: %w", err)
+	}
+	return budget, nil
 }
 
 func (s *BudgetService) List(ctx context.Context, userID string) ([]domain.Budget, error) {
-	return s.repo.ListByUser(ctx, userID)
+	key := budgetListCacheKey(userID)
+	if raw, err := s.cache.Get(ctx, key); err == nil && raw != nil {
+		var budgets []domain.Budget
+		if err := json.Unmarshal(raw, &budgets); err == nil {
+			return budgets, nil
+		}
+	}
+
+	budgets, err := s.repo.ListByUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(budgets)
+	if err != nil {
+		return nil, fmt.Errorf("marshal budget list for cache: %w", err)
+	}
+	if err := s.cache.Set(ctx, key, raw, budgetListCacheTTL); err != nil {
+		return nil, fmt.Errorf("cache budget list: %w", err)
+	}
+	return budgets, nil
+}
+
+func budgetListCacheKey(userID string) string {
+	return "budgets:all:" + userID
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc"
@@ -25,10 +26,17 @@ func main() {
 
 	txRepo := infra.NewPgTransactionRepo(pool)
 	bRepo := infra.NewPgBudgetRepo(pool)
-	cache := infra.NewRedisCache(cfg.RedisAddr)
+	redisCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	cache, err := infra.NewRedisCache(redisCtx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
+	cancel()
+	if err != nil {
+		log.Fatalf("connect to Redis: %v", err)
+	}
+	defer cache.Close()
+	log.Printf("connected to Redis at %s (db %s)", cfg.RedisAddr, cfg.RedisDB)
 
 	txSvc := app.NewTransactionService(txRepo, bRepo)
-	bSvc := app.NewBudgetService(bRepo)
+	bSvc := app.NewBudgetService(bRepo, cache)
 	rSvc := app.NewReportService(txRepo, bRepo, cache, cfg.ReportCacheTTL)
 
 	lis, err := net.Listen("tcp", cfg.GRPCAddr)

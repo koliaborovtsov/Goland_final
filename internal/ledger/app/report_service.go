@@ -14,6 +14,7 @@ import (
 type Cache interface {
 	Get(ctx context.Context, key string) ([]byte, error)
 	Set(ctx context.Context, key string, val []byte, ttl time.Duration) error
+	Delete(ctx context.Context, key string) error
 }
 
 type ReportService struct {
@@ -41,7 +42,11 @@ func (s *ReportService) Summary(ctx context.Context, userID, fromS, toS string) 
 	}
 
 	key := fmt.Sprintf("report:v1:%s:%s:%s", userID, fromS, toS)
-	if raw, err := s.cache.Get(ctx, key); err == nil && raw != nil {
+	raw, err := s.cache.Get(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("read report cache: %w", err)
+	}
+	if raw != nil {
 		var rs domain.ReportSummary
 		if json.Unmarshal(raw, &rs) == nil {
 			rs.CacheHit = true
@@ -83,8 +88,12 @@ func (s *ReportService) Summary(ctx context.Context, userID, fromS, toS string) 
 		grand += sum
 	}
 	rs := domain.ReportSummary{Categories: cats, Total: grand, From: fromS, To: toS, CacheHit: false}
-	if raw, err := json.Marshal(rs); err == nil {
-		_ = s.cache.Set(ctx, key, raw, s.cacheTTL)
+	raw, err = json.Marshal(rs)
+	if err != nil {
+		return nil, fmt.Errorf("marshal report summary for cache: %w", err)
+	}
+	if err := s.cache.Set(ctx, key, raw, s.cacheTTL); err != nil {
+		return nil, fmt.Errorf("cache report summary: %w", err)
 	}
 	return &rs, nil
 }

@@ -10,6 +10,11 @@
 3. `make up`      # docker compose up --build -d
 4. Проверка: `curl http://localhost:8080/ping` → `{"status":"ok"}`
 
+Ledger проверяет Redis при старте и завершится с ошибкой, если Redis недоступен.
+Настройки: `REDIS_ADDR` (по умолчанию `localhost:6379`), `REDIS_DB` (по умолчанию `0`)
+и необязательный `REDIS_PASSWORD`. Отчёты кешируются на 30 секунд, списки бюджетов —
+на 20 секунд; после изменения бюджета соответствующий кеш инвалидируется.
+
 ## Основные эндпоинты
 
 - `POST /api/auth/register` — `{"email":"a@b.c","password":"secret1"}`
