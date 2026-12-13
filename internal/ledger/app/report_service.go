@@ -1,0 +1,90 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"sort"
+	"time"
+
+	"finapp/internal/ledger/domain"
+)
+
+type Cache interface {
+	Get(ctx context.Context, key string) ([]byte, error)
+	Set(ctx context.Context, key string, val []byte, ttl time.Duration) error
+}
+
+type ReportService struct {
+	txRepo     TransactionRepo
+	budgetRepo BudgetRepo
+	cache      Cache
+	cacheTTL   time.Duration
+}
+
+func NewReportService(tr TransactionRepo, br BudgetRepo, c Cache, ttl time.Duration) *ReportService {
+	return &ReportService{txRepo: tr, budgetRepo: br, cache: c, cacheTTL: ttl}
+}
+
+func (s *ReportService) Summary(ctx context.Context, userID, fromS, toS string) (*domain.ReportSummary, error) {
+	from, err := time.Parse("2006-01-02", fromS)
+	if err != nil {
+		return nil, fmt.Errorf("%w: bad from", domain.ErrValidation)
+	}
+	to, err := time.Parse("2006-01-02", toS)
+	if err != nil {
+		return nil, fmt.Errorf("%w: bad to", domain.ErrValidation)
+	}
+	if to.Before(from) {
+		return nil, fmt.Errorf("%w: to<from", domain.ErrValidation)
+	}
+
+	key := fmt.Sprintf("report:v1:%s:%s:%s", userID, fromS, toS)
+	if raw, err := s.cache.Get(ctx, key); err == nil && raw != nil {
+		var rs domain.ReportSummary
+		if json.Unmarshal(raw, &rs) == nil {
+			rs.CacheHit = true
+			return &rs, nil
+		}
+	}
+
+	totals, err := s.txRepo.SumByCategoryRange(ctx, userID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	limits, err := s.budgetRepo.SumLimitsInRange(ctx, userID, from.Format("2006-01"), to.Format("2006-01"))
+	if err != nil {
+		return nil, err
+	}
+
+	categorySet := make(map[string]struct{}, len(totals)+len(limits))
+	for category := range totals {
+		categorySet[category] = struct{}{}
+	}
+	for category := range limits {
+		categorySet[category] = struct{}{}
+	}
+	categories := make([]string, 0, len(categorySet))
+	for category := range categorySet {
+		categories = append(categories, category)
+	}
+	sort.Strings(categories)
+
+	cats := make([]domain.CategoryTotal, 0, len(categories))
+	var grand float64
+	for _, cat := range categories {
+		sum := totals[cat]
+		ct := domain.CategoryTotal{Category: cat, Total: sum, BudgetLimit: limits[cat]}
+		if ct.BudgetLimit > 0 {
+			ct.BudgetPercent = math.Round(sum/ct.BudgetLimit*10000) / 100
+		}
+		cats = append(cats, ct)
+		grand += sum
+	}
+	rs := domain.ReportSummary{Categories: cats, Total: grand, From: fromS, To: toS, CacheHit: false}
+	if raw, err := json.Marshal(rs); err == nil {
+		_ = s.cache.Set(ctx, key, raw, s.cacheTTL)
+	}
+	return &rs, nil
+}
