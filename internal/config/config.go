@@ -15,8 +15,8 @@ type Config struct {
 	JWTSecret      string
 	JWTTTL         time.Duration
 	ReportCacheTTL time.Duration
-	AuthURL        string // gateway → auth
-	LedgerGRPCAddr string // gateway → ledger
+	AuthURL        string
+	LedgerGRPCAddr string
 }
 
 func get(k, def string) string {
