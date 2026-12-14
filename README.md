@@ -1,4 +1,4 @@
-# Учёт личных финансов
+# Финальное задание
 
 Микросервисы: **Auth (HTTP)**, **Ledger (gRPC)**, **Gateway (HTTP)**.
 Хранилище: PostgreSQL, кэш: Redis. UI: Google Таблицы + Apps Script.
