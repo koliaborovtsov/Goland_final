@@ -12,10 +12,10 @@
 
 Ledger проверяет Redis при старте и завершится с ошибкой, если Redis недоступен.
 Настройки: `REDIS_ADDR` (по умолчанию `localhost:6379`), `REDIS_DB` (по умолчанию `0`)
-и необязательный `REDIS_PASSWORD`. Отчёты кешируются на 30 секунд, списки бюджетов —
+и необязательный `REDIS_PASSWORD`. Отчёты кешируются на 30 секунд, списки бюджетов
 на 20 секунд; после изменения бюджета соответствующий кеш инвалидируется.
 
-## Основные эндпоинты
+## Эндпоинты
 
 - `POST /api/auth/register` — `{"email":"a@b.c","password":"secret1"}`
 - `POST /api/auth/login`    — `{"email":"a@b.c","password":"secret1"}` → `{"token":"..."}`
@@ -27,7 +27,7 @@ Ledger проверяет Redis при старте и завершится с �
 - `GET  /api/transactions/export.csv?from=2024-06-01&to=2024-06-30`
 - `POST /api/transactions/import` (Content-Type: text/csv, заголовок `amount,category,description,date`)
 
-### cURL-пример
+### cURL
 
 ```bash
 TOKEN=$(curl -s -X POST localhost:8080/api/auth/register \
@@ -48,8 +48,6 @@ curl "localhost:8080/api/reports/summary?from=2024-06-01&to=2024-06-30" \
 ```
 
 
-### Как протестировать
-
 ### Юнит-тесты
 
 ```bash
@@ -62,5 +60,4 @@ go tool cover -func=cover.out
 ## Google Таблицы
 
 Скопируйте [Code.js](google-apps-script/Code.js) в Apps Script и выполните
-**FinApp → Настроить подключение**. Укажите публичный URL Gateway, email и пароль.
-Токен хранится в пользовательских свойствах скрипта, а URL — в свойствах скрипта.
+FinApp -> Настроить подключение. Укажите публичный URL Gateway.
