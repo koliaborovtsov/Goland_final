@@ -10,7 +10,40 @@ import (
 
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+
+	"finapp/internal/ledger/app"
+	"finapp/internal/ledger/domain"
 )
+
+type integrationTxRepo struct{}
+
+func (*integrationTxRepo) InsertWithBudget(context.Context, domain.Transaction, *domain.Budget) (domain.Transaction, error) {
+	return domain.Transaction{}, nil
+}
+func (*integrationTxRepo) ListByPeriod(context.Context, string, time.Time, time.Time) ([]domain.Transaction, error) {
+	return nil, nil
+}
+func (*integrationTxRepo) SumByCategoryRange(context.Context, string, time.Time, time.Time) (map[string]float64, error) {
+	return map[string]float64{"food": 125}, nil
+}
+func (*integrationTxRepo) CacheVersion(context.Context, string) (int64, error) {
+	return 1, nil
+}
+
+type integrationBudgetRepo struct{}
+
+func (*integrationBudgetRepo) Upsert(_ context.Context, b domain.Budget) (domain.Budget, error) {
+	return b, nil
+}
+func (*integrationBudgetRepo) ListByUser(context.Context, string) ([]domain.Budget, error) {
+	return []domain.Budget{{UserID: "user-1", Category: "food", Limit: 500, Period: "2026-12"}}, nil
+}
+func (*integrationBudgetRepo) FindByCategoryPeriod(context.Context, string, string, string) (*domain.Budget, error) {
+	return nil, nil
+}
+func (*integrationBudgetRepo) SumLimitsInRange(context.Context, string, string, string) (map[string]float64, error) {
+	return map[string]float64{"food": 500}, nil
+}
 
 func TestNewRedisCacheRejectsInvalidDatabase(t *testing.T) {
 	if _, err := NewRedisCache(context.Background(), "localhost:6379", "", "-1"); err == nil {
@@ -129,6 +162,31 @@ func TestRedisCacheWithTestcontainers(t *testing.T) {
 		if down.Stats().ReadErrors == 0 {
 			t.Fatal("read error was not recorded")
 		}
+
+		txRepo := &integrationTxRepo{}
+		budgetRepo := &integrationBudgetRepo{}
+		report := app.NewReportService(txRepo, budgetRepo, down, time.Minute)
+		gotReport, err := report.Summary(ctx, "user-1", "2026-12-01", "2026-12-31")
+		if err != nil {
+			t.Fatalf("report failed while Redis was unavailable: %v", err)
+		}
+		if gotReport.Total != 125 {
+			t.Fatalf("report fallback total = %v, want 125", gotReport.Total)
+		}
+
+		budgets := app.NewBudgetService(budgetRepo, down)
+		gotBudgets, err := budgets.List(ctx, "user-1")
+		if err != nil {
+			t.Fatalf("budget list failed while Redis was unavailable: %v", err)
+		}
+		if len(gotBudgets) != 1 {
+			t.Fatalf("budget fallback returned %d entries", len(gotBudgets))
+		}
+		if _, err := budgets.Upsert(ctx, domain.Budget{
+			UserID: "user-1", Category: "rent", Limit: 300, Period: "2026-12",
+		}); err != nil {
+			t.Fatalf("budget upsert failed while Redis was unavailable: %v", err)
+		}
 	})
 
 	t.Run("redis paused", func(t *testing.T) {
@@ -142,6 +200,31 @@ func TestRedisCacheWithTestcontainers(t *testing.T) {
 		}
 		if time.Since(start) > time.Second {
 			t.Fatalf("paused Redis Get took too long: %s", time.Since(start))
+		}
+
+		txRepo := &integrationTxRepo{}
+		budgetRepo := &integrationBudgetRepo{}
+		report := app.NewReportService(txRepo, budgetRepo, cache, time.Minute)
+		gotReport, err := report.Summary(ctx, "user-1", "2026-12-01", "2026-12-31")
+		if err != nil {
+			t.Fatalf("report failed while Redis was paused: %v", err)
+		}
+		if gotReport.Total != 125 {
+			t.Fatalf("paused Redis report total = %v, want 125", gotReport.Total)
+		}
+
+		budgets := app.NewBudgetService(budgetRepo, cache)
+		gotBudgets, err := budgets.List(ctx, "user-1")
+		if err != nil {
+			t.Fatalf("budget list failed while Redis was paused: %v", err)
+		}
+		if len(gotBudgets) != 1 {
+			t.Fatalf("paused Redis budget fallback returned %d entries", len(gotBudgets))
+		}
+		if _, err := budgets.Upsert(ctx, domain.Budget{
+			UserID: "user-1", Category: "rent", Limit: 300, Period: "2026-12",
+		}); err != nil {
+			t.Fatalf("budget upsert failed while Redis was paused: %v", err)
 		}
 	})
 }
