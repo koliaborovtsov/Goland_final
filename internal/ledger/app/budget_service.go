@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"time"
 
 	"finapp/internal/ledger/domain"
@@ -35,18 +36,24 @@ func (s *BudgetService) Upsert(ctx context.Context, b domain.Budget) (domain.Bud
 	if err != nil {
 		return domain.Budget{}, err
 	}
-	if err := s.cache.Delete(ctx, budgetListCacheKey(b.UserID)); err != nil {
-		return domain.Budget{}, fmt.Errorf("invalidate budget list cache: %w", err)
+	if s.cache != nil {
+		if err := s.cache.Delete(ctx, budgetListCacheKey(b.UserID)); err != nil {
+			log.Printf("invalidate budget list cache: %v", err)
+		}
 	}
 	return budget, nil
 }
 
 func (s *BudgetService) List(ctx context.Context, userID string) ([]domain.Budget, error) {
 	key := budgetListCacheKey(userID)
-	if raw, err := s.cache.Get(ctx, key); err == nil && raw != nil {
-		var budgets []domain.Budget
-		if err := json.Unmarshal(raw, &budgets); err == nil {
-			return budgets, nil
+	if s.cache != nil {
+		if raw, err := s.cache.Get(ctx, key); err != nil {
+			log.Printf("read budget list cache: %v", err)
+		} else if raw != nil {
+			var budgets []domain.Budget
+			if err := json.Unmarshal(raw, &budgets); err == nil {
+				return budgets, nil
+			}
 		}
 	}
 
@@ -58,8 +65,10 @@ func (s *BudgetService) List(ctx context.Context, userID string) ([]domain.Budge
 	if err != nil {
 		return nil, fmt.Errorf("marshal budget list for cache: %w", err)
 	}
-	if err := s.cache.Set(ctx, key, raw, budgetListCacheTTL); err != nil {
-		return nil, fmt.Errorf("cache budget list: %w", err)
+	if s.cache != nil {
+		if err := s.cache.Set(ctx, key, raw, budgetListCacheTTL); err != nil {
+			log.Printf("cache budget list: %v", err)
+		}
 	}
 	return budgets, nil
 }

@@ -36,7 +36,7 @@ services:
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgres://finapp:finapp@db:5432/finapp?sslmode=disable}
     depends_on:
-      db: { condition: service_healthy }
+      db:{ condition: service_healthy }
 
   auth:
     build: .
@@ -47,7 +47,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       JWT_TTL: ${JWT_TTL:-24h}
     depends_on:
-      migrate: { condition: service_completed_successfully }
+      migrate:{ condition: service_completed_successfully }
 
   ledger:
     build: .
@@ -60,8 +60,7 @@ services:
       GRPC_ADDR: ${GRPC_ADDR:-:9090}
       REPORT_CACHE_TTL: ${REPORT_CACHE_TTL:-30s}
     depends_on:
-      migrate: { condition: service_completed_successfully }
-      redis:  { condition: service_healthy }
+      migrate:{ condition: service_completed_successfully }
 
   gateway:
     build: .

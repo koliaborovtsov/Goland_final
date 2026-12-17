@@ -26,14 +26,22 @@ func main() {
 
 	txRepo := infra.NewPgTransactionRepo(pool)
 	bRepo := infra.NewPgBudgetRepo(pool)
-	redisCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	cache, err := infra.NewRedisCache(redisCtx, cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
-	cancel()
+	redisCache, err := infra.NewRedisCache(context.Background(), cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB)
+	var cache app.Cache
 	if err != nil {
-		log.Fatalf("connect to Redis: %v", err)
+		log.Printf("Redis cache disabled: %v", err)
+	} else {
+		cache = redisCache
+		defer redisCache.Close()
+		pingCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if err := redisCache.Ping(pingCtx); err != nil {
+			log.Printf("Redis unavailable at %s; cache is disabled for this process: %v", cfg.RedisAddr, err)
+			cache = nil
+		} else {
+			log.Printf("connected to Redis at %s (db %s)", cfg.RedisAddr, cfg.RedisDB)
+		}
+		cancel()
 	}
-	defer cache.Close()
-	log.Printf("connected to Redis at %s (db %s)", cfg.RedisAddr, cfg.RedisDB)
 
 	txSvc := app.NewTransactionService(txRepo, bRepo)
 	bSvc := app.NewBudgetService(bRepo, cache)

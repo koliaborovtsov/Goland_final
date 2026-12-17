@@ -63,6 +63,14 @@ func (r *PgTransactionRepo) InsertWithBudget(ctx context.Context, tx domain.Tran
 	if err != nil {
 		return domain.Transaction{}, err
 	}
+	if _, err := dbtx.Exec(ctx,
+		`INSERT INTO user_cache_versions(user_id, version)
+		 VALUES($1, 1)
+		 ON CONFLICT (user_id) DO UPDATE SET version = user_cache_versions.version + 1`,
+		tx.UserID,
+	); err != nil {
+		return domain.Transaction{}, err
+	}
 	if err := dbtx.Commit(ctx); err != nil {
 		return domain.Transaction{}, err
 	}
@@ -112,21 +120,49 @@ func (r *PgTransactionRepo) SumByCategoryRange(ctx context.Context, userID strin
 	return m, rows.Err()
 }
 
+func (r *PgTransactionRepo) CacheVersion(ctx context.Context, userID string) (int64, error) {
+	var version int64
+	err := r.pool.QueryRow(ctx,
+		`SELECT version FROM user_cache_versions WHERE user_id=$1`,
+		userID,
+	).Scan(&version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return version, err
+}
+
 // ---------- Budgets ----------
 type PgBudgetRepo struct{ pool *pgxpool.Pool }
 
 func NewPgBudgetRepo(p *pgxpool.Pool) *PgBudgetRepo { return &PgBudgetRepo{pool: p} }
 
 func (r *PgBudgetRepo) Upsert(ctx context.Context, b domain.Budget) (domain.Budget, error) {
+	dbtx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return domain.Budget{}, err
+	}
+	defer func() { _ = dbtx.Rollback(ctx) }()
 	var id string
-	err := r.pool.QueryRow(ctx,
+	if err := dbtx.QueryRow(ctx,
 		`INSERT INTO budgets(user_id, category, limit_amount, period)
 		 VALUES($1,$2,$3,$4)
 		 ON CONFLICT (user_id, category, period)
 		 DO UPDATE SET limit_amount = EXCLUDED.limit_amount
 		 RETURNING id`,
-		b.UserID, b.Category, b.Limit, b.Period).Scan(&id)
-	if err != nil {
+		b.UserID, b.Category, b.Limit, b.Period,
+	).Scan(&id); err != nil {
+		return domain.Budget{}, err
+	}
+	if _, err := dbtx.Exec(ctx,
+		`INSERT INTO user_cache_versions(user_id, version)
+		 VALUES($1, 1)
+		 ON CONFLICT (user_id) DO UPDATE SET version = user_cache_versions.version + 1`,
+		b.UserID,
+	); err != nil {
+		return domain.Budget{}, err
+	}
+	if err := dbtx.Commit(ctx); err != nil {
 		return domain.Budget{}, err
 	}
 	b.ID = id

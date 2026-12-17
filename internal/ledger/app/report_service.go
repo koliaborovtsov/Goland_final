@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"sort"
 	"time"
@@ -24,6 +25,10 @@ type ReportService struct {
 	cacheTTL   time.Duration
 }
 
+type cacheVersionReader interface {
+	CacheVersion(ctx context.Context, userID string) (int64, error)
+}
+
 func NewReportService(tr TransactionRepo, br BudgetRepo, c Cache, ttl time.Duration) *ReportService {
 	return &ReportService{txRepo: tr, budgetRepo: br, cache: c, cacheTTL: ttl}
 }
@@ -41,16 +46,28 @@ func (s *ReportService) Summary(ctx context.Context, userID, fromS, toS string) 
 		return nil, fmt.Errorf("%w: to<from", domain.ErrValidation)
 	}
 
-	key := fmt.Sprintf("report:v1:%s:%s:%s", userID, fromS, toS)
-	raw, err := s.cache.Get(ctx, key)
-	if err != nil {
-		return nil, fmt.Errorf("read report cache: %w", err)
+	version := int64(0)
+	cacheEnabled := s.cache != nil
+	if reader, ok := s.txRepo.(cacheVersionReader); ok {
+		v, err := reader.CacheVersion(ctx, userID)
+		if err != nil {
+			log.Printf("read cache version for user %s: %v", userID, err)
+			cacheEnabled = false
+		} else {
+			version = v
+		}
 	}
-	if raw != nil {
-		var rs domain.ReportSummary
-		if json.Unmarshal(raw, &rs) == nil {
-			rs.CacheHit = true
-			return &rs, nil
+	key := fmt.Sprintf("report:v2:%d:%s:%s:%s", version, userID, fromS, toS)
+	if cacheEnabled {
+		raw, err := s.cache.Get(ctx, key)
+		if err != nil {
+			log.Printf("read report cache: %v", err)
+		} else if raw != nil {
+			var rs domain.ReportSummary
+			if json.Unmarshal(raw, &rs) == nil {
+				rs.CacheHit = true
+				return &rs, nil
+			}
 		}
 	}
 
@@ -88,12 +105,14 @@ func (s *ReportService) Summary(ctx context.Context, userID, fromS, toS string) 
 		grand += sum
 	}
 	rs := domain.ReportSummary{Categories: cats, Total: grand, From: fromS, To: toS, CacheHit: false}
-	raw, err = json.Marshal(rs)
+	raw, err := json.Marshal(rs)
 	if err != nil {
 		return nil, fmt.Errorf("marshal report summary for cache: %w", err)
 	}
-	if err := s.cache.Set(ctx, key, raw, s.cacheTTL); err != nil {
-		return nil, fmt.Errorf("cache report summary: %w", err)
+	if cacheEnabled {
+		if err := s.cache.Set(ctx, key, raw, s.cacheTTL); err != nil {
+			log.Printf("cache report summary: %v", err)
+		}
 	}
 	return &rs, nil
 }
